@@ -1,124 +1,110 @@
-import { useNavigate } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import TimeSlotGrid from '../components/TimeSlotGrid';
+import { COURTS, SPORT_FILTERS, SPORT_ICON, getCourtById } from '../constants/courts';
+import { getAvailableSlots } from '../services/bookingService';
+import {
+  addSlot,
+  removeSlot,
+  selectCartCount,
+  selectCartItems,
+  selectCartTotal,
+  slotKey,
+} from '../store/bookingSlice';
 import { useAppDispatch, useAppSelector } from '../store/store';
-import { setCourtId, setDate, toggleSlot,} from '../store/bookingSlice';
-import  { type TimeSlot } from '../types/booking';
-import './CourtBooking.css';
+import type { CartItem, Slot } from '../types/booking';
+import { formatCurrency, todayString } from '../utils/format';
+import './BookingPage.css';
 
-interface CourtItem {
-  id: string;
-  name: string;
-  sport: string;
-  address: string;
-  pricePerHour: number;
-  rating: number;
-  reviews: number;
-}
-
-const COURTS_DATA: CourtItem[] = [
-  {
-    id: 'san_bong_A',
-    name: 'Sân Bóng Đá Mini 5 Người',
-    sport: 'Bóng Đá',
-    address: 'Quận 5, TP.HCM',
-    pricePerHour: 200000,
-    rating: 0,
-    reviews: 0,
-  },
-  {
-    id: 'san_bong_B',
-    name: 'Sân Bóng Đá Mini 7 Người',
-    sport: 'Bóng Đá',
-    address: 'Quận 5, TP.HCM',
-    pricePerHour: 300000,
-    rating: 4.8,
-    reviews: 12,
-  },
-  {
-    id: 'san_pickleball',
-    name: 'Sân pickleball số 3',
-    sport: 'Pickleball',
-    address: 'Quận Hà Đông, Hà Nội',
-    pricePerHour: 100000,
-    rating: 4.5,
-    reviews: 8,
-  },
-];
+type ViewMode = 'grid' | 'list';
 
 export default function BookingPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const { selectedCourtId, selectedDate, cartSlots } = useAppSelector(
-    (state) => state.booking
-  );
+  const [searchParams] = useSearchParams();
 
+  const cartItems = useAppSelector(selectCartItems);
+  const cartCount = useAppSelector(selectCartCount);
+  const cartTotal = useAppSelector(selectCartTotal);
+
+  const initialCourt = getCourtById(searchParams.get('courtId') ?? '') ?? COURTS[0];
+
+  const [courtId, setCourtId] = useState<string>(initialCourt.id);
+  const [date, setDate] = useState<string>(todayString());
   const [searchTerm, setSearchTerm] = useState('');
-  const [sportFilter, setSportFilter] = useState('Bóng Đá');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [sportFilter, setSportFilter] = useState<string>(SPORT_FILTERS[0]);
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
 
-  const [slots, setSlots] = useState<TimeSlot[]>([]);
+  const [slots, setSlots] = useState<Slot[]>([]);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const filteredCourts = COURTS_DATA.filter((court) => {
-    const matchName = court.name.toLowerCase().includes(searchTerm.toLowerCase());
+  const activeCourt = getCourtById(courtId) ?? COURTS[0];
+
+  const filteredCourts = COURTS.filter((court) => {
+    const matchName = court.name.toLowerCase().includes(searchTerm.trim().toLowerCase());
     const matchSport = sportFilter === 'Tất cả' || court.sport === sportFilter;
     return matchName && matchSport;
   });
 
-  const activeCourt = COURTS_DATA.find((c) => c.id === selectedCourtId) || COURTS_DATA[0];
-  const totalPrice = cartSlots.reduce((sum, item) => sum + item.price, 0);
-
-  const fetchSlots = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(
-        `http://localhost:5000/api/bookings/available?courtId=${selectedCourtId}&date=${selectedDate}`
-      );
-      const data = await res.json();
-      setSlots(data);
-    } catch {
-      setMessage({ type: 'error', text: 'Không thể kết nối tới Backend cổng 5000!' });
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchSlots();
-  }, [selectedCourtId, selectedDate]);
+    let ignore = false;
 
-  const handleConfirmBooking = () => {
-  if (cartSlots.length === 0) return;
+    async function loadSlots() {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await getAvailableSlots(courtId, date);
+        if (!ignore) setSlots(data);
+      } catch (err) {
+        if (!ignore) {
+          setSlots([]);
+          setError(err instanceof Error ? err.message : 'Không tải được lịch trống.');
+        }
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    }
 
-  const sorted = [...cartSlots].sort((a, b) =>
-    a.startTime.localeCompare(b.startTime)
+    void loadSlots();
+    return () => {
+      ignore = true;
+    };
+  }, [courtId, date, reloadKey]);
+
+  const slotsWithPrice = useMemo(
+    () => slots.map((slot) => ({ ...slot, price: activeCourt.pricePerHour })),
+    [slots, activeCourt.pricePerHour]
   );
 
-  const courtMap: Record<string, { name: string; sport: string }> = {
-    san_bong_A: { name: 'Sân Bóng Đá Mini 5 Người', sport: 'Bóng đá mini' },
-    san_bong_B: { name: 'Sân Bóng Đá 7 Người', sport: 'Bóng đá mini' },
-    san_pickleball: { name: 'Sân Pickleball Số 3', sport: 'Pickleball' },
-  };
+  const selectedStartTimes = cartItems
+    .filter((item) => item.courtId === courtId && item.date === date)
+    .map((item) => item.startTime);
 
-  const info = courtMap[selectedCourtId] || {
-    name: selectedCourtId,
-    sport: 'Thể thao',
-  };
+  function handleToggleSlot(slot: Slot) {
+    const item: CartItem = {
+      courtId,
+      courtName: activeCourt.name,
+      date,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      price: slot.price,
+    };
 
-  navigate('/checkout', {
-    state: {
-      courtId: selectedCourtId,
-      courtName: info.name,
-      sport: info.sport,
-      dateLabel: selectedDate,
-      date: selectedDate,
-      startTime: sorted[0].startTime,
-      endTime: sorted[sorted.length - 1].endTime,
-      courtPrice: totalPrice,
-      },
-    });
-  };
+    if (selectedStartTimes.includes(slot.startTime)) {
+      dispatch(removeSlot(slotKey(item)));
+    } else {
+      dispatch(addSlot(item));
+    }
+  }
+
+  const sortedCart = [...cartItems].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.courtName.localeCompare(b.courtName) ||
+      a.startTime.localeCompare(b.startTime)
+  );
 
   return (
     <div className="page-wrapper">
@@ -127,10 +113,11 @@ export default function BookingPage() {
 
         <div className="search-filter-bar">
           <div className="search-input-group">
-            <span>🔍</span>
+            <span aria-hidden="true">🔍</span>
             <input
               type="text"
               placeholder="Tìm kiếm sân..."
+              aria-label="Tìm kiếm sân"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -140,12 +127,15 @@ export default function BookingPage() {
 
           <select
             className="sport-select"
+            aria-label="Lọc theo môn"
             value={sportFilter}
             onChange={(e) => setSportFilter(e.target.value)}
           >
-            <option value="Tất cả">🏅 Tất cả môn</option>
-            <option value="Bóng Đá">⚽ Bóng Đá</option>
-            <option value="Pickleball">🏸 Pickleball</option>
+            {SPORT_FILTERS.map((sport) => (
+              <option key={sport} value={sport}>
+                {sport === 'Tất cả' ? '🏅 Tất cả môn' : `${SPORT_ICON[sport]} ${sport}`}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -153,161 +143,161 @@ export default function BookingPage() {
           <span>Tìm thấy {filteredCourts.length} sân</span>
           <div className="view-toggle">
             <button
+              type="button"
               className={`view-btn ${viewMode === 'grid' ? 'active' : ''}`}
               onClick={() => setViewMode('grid')}
               title="Dạng lưới"
+              aria-label="Xem dạng lưới"
             >
               ⊞
             </button>
             <button
+              type="button"
               className={`view-btn ${viewMode === 'list' ? 'active' : ''}`}
               onClick={() => setViewMode('list')}
               title="Dạng danh sách"
+              aria-label="Xem dạng danh sách"
             >
               ☰
             </button>
           </div>
         </div>
 
-        <div className={viewMode === 'grid' ? 'courts-grid' : 'courts-list'}>
-          {filteredCourts.map((court) => (
-            <div
-              key={court.id}
-              className={`court-card ${selectedCourtId === court.id ? 'selected' : ''}`}
-              onClick={() => {
-                dispatch(setCourtId(court.id));
-                setMessage(null);
-              }}
-            >
-              <div className="court-banner">🕒</div>
-
-              <div className="court-body">
-                <div className="court-header">
-                  <h3 className="court-name">{court.name}</h3>
-                  <span className="sport-badge">⚽ {court.sport}</span>
-                </div>
-
-                <div className="court-address">📍 {court.address}</div>
-
-                <div className="court-footer">
-                  <div className="court-rating">
-                    <span style={{ color: '#f59e0b' }}>★</span>
-                    <strong>{court.rating}</strong> ({court.reviews})
+        {filteredCourts.length === 0 ? (
+          <p className="empty-state">Không tìm thấy sân phù hợp.</p>
+        ) : (
+          <div className={viewMode === 'grid' ? 'courts-grid' : 'courts-list'}>
+            {filteredCourts.map((court) => {
+              const isActive = court.id === courtId;
+              return (
+                <div
+                  key={court.id}
+                  className={`court-card ${isActive ? 'selected' : ''}`}
+                  onClick={() => setCourtId(court.id)}
+                >
+                  <div className="court-banner" aria-hidden="true">
+                    {SPORT_ICON[court.sport]}
                   </div>
 
-                  <div className="price-box">
-                    <span className="price-label">Từ</span>
-                    <span className="price-value">
-                      {court.pricePerHour.toLocaleString('vi-VN')} đ/giờ
-                    </span>
+                  <div className="court-body">
+                    <div className="court-header">
+                      <h3 className="court-name">{court.name}</h3>
+                      <span className="sport-badge">
+                        {SPORT_ICON[court.sport]} {court.sport}
+                      </span>
+                    </div>
+
+                    <div className="court-address">📍 {court.address}</div>
+
+                    <div className="court-footer">
+                      <div className="court-footer-left">
+                        <button
+                          type="button"
+                          className={`btn-select-court ${isActive ? 'active' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCourtId(court.id);
+                          }}
+                        >
+                          {isActive ? 'Đang chọn' : 'Chọn sân'}
+                        </button>
+                        <Link
+                          to={`/courts/${court.id}`}
+                          className="court-detail-link"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Chi tiết
+                        </Link>
+                      </div>
+
+                      <div className="price-box">
+                        <span className="price-label">Từ</span>
+                        <span className="price-value">
+                          {formatCurrency(court.pricePerHour)}/giờ
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
-        <div className="booking-drawer">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 12,
-            }}
-          >
-            <h3 style={{ margin: 0 }}>
-              Lịch trống: <span style={{ color: '#2563eb' }}>{activeCourt.name}</span>
-            </h3>
+        <section className="booking-drawer" aria-label="Lịch trống">
+          <div className="drawer-header">
+            <h2 className="drawer-title">
+              Lịch trống: <span>{activeCourt.name}</span>
+            </h2>
 
-            <div>
-              <label style={{ fontWeight: 600, marginRight: 8 }}>Ngày đặt:</label>
+            <label className="drawer-date">
+              Ngày đặt:
               <input
                 type="date"
-                value={selectedDate}
-                onChange={(e) => dispatch(setDate(e.target.value))}
-                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1' }}
+                value={date}
+                min={todayString()}
+                onChange={(e) => {
+                  if (e.target.value) setDate(e.target.value);
+                }}
               />
-            </div>
+            </label>
           </div>
 
-          {message && (
-            <div
-              style={{
-                marginTop: 14,
-                padding: 12,
-                borderRadius: 8,
-                backgroundColor: message.type === 'success' ? '#dcfce7' : '#fee2e2',
-                color: message.type === 'success' ? '#166534' : '#991b1b',
-              }}
-            >
-              {message.text}
+          {error && (
+            <div className="page-message error" role="alert">
+              <span>{error}</span>
+              <button type="button" onClick={() => setReloadKey((key) => key + 1)}>
+                Thử lại
+              </button>
             </div>
           )}
 
-          {loading ? (
-            <p>Đang tải khung giờ từ hệ thống...</p>
-          ) : (
-            <div className="slots-grid">
-              {slots.map((slot) => {
-                const isSelected = cartSlots.some((s) => s.startTime === slot.startTime);
+          <TimeSlotGrid
+            slots={slotsWithPrice}
+            date={date}
+            selectedStartTimes={selectedStartTimes}
+            loading={loading}
+            onToggle={handleToggleSlot}
+          />
+
+          {cartCount > 0 && (
+            <ul className="cart-list" aria-label="Các khung giờ đã chọn">
+              {sortedCart.map((item) => {
+                const key = slotKey(item);
                 return (
-                  <button
-                    key={slot.startTime}
-                    disabled={slot.isBooked}
-                    onClick={() => dispatch(toggleSlot(slot))}
-                    className={`slot-btn ${slot.isBooked ? 'booked' : ''} ${
-                      isSelected ? 'active' : ''
-                    }`}
-                  >
-                    <div style={{ fontWeight: 700 }}>
-                      {slot.startTime} - {slot.endTime}
-                    </div>
-                    <div style={{ fontSize: 12, marginTop: 4 }}>
-                      {slot.isBooked ? 'Đã đặt' : `${slot.price.toLocaleString('vi-VN')}đ`}
-                    </div>
-                  </button>
+                  <li key={key} className="cart-chip">
+                    <span>
+                      {item.courtName} · {item.date} · {item.startTime}-{item.endTime}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Bỏ chọn ${item.startTime} - ${item.endTime} ngày ${item.date}`}
+                      onClick={() => dispatch(removeSlot(key))}
+                    >
+                      ×
+                    </button>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
 
-          <div
-            style={{
-              borderTop: '1px solid #e2e8f0',
-              paddingTop: 16,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 12,
-            }}
-          >
+          <div className="drawer-footer">
             <div>
-              Đã chọn <strong>{cartSlots.length}</strong> khung giờ — Tổng thanh toán:{' '}
-              <span style={{ color: '#2563eb', fontWeight: 700, fontSize: 18 }}>
-                {totalPrice.toLocaleString('vi-VN')} đ
-              </span>
+              Đã chọn <strong>{cartCount}</strong> khung giờ, tổng thanh toán:{' '}
+              <span className="drawer-total">{formatCurrency(cartTotal)}</span>
             </div>
 
             <button
-              disabled={cartSlots.length === 0}
-              onClick={handleConfirmBooking}
-              style={{
-                padding: '10px 24px',
-                borderRadius: 8,
-                border: 'none',
-                backgroundColor: cartSlots.length === 0 ? '#cbd5e1' : '#2563eb',
-                color: '#ffffff',
-                fontWeight: 600,
-                cursor: cartSlots.length === 0 ? 'not-allowed' : 'pointer',
-              }}
+              type="button"
+              className="btn-continue"
+              disabled={cartCount === 0}
+              onClick={() => navigate('/checkout')}
             >
               Xác nhận đặt sân
             </button>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
