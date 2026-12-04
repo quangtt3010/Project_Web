@@ -329,3 +329,155 @@
     grid-template-columns: 1fr;
   }
 }
+
+.empty-state {
+  color: #64748b;
+  font-size: 14px;
+  padding: 24px 0;
+}
+
+.court-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-select-court {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid #2563eb;
+  background-color: #ffffff;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-select-court.active {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+.court-detail-link {
+  font-size: 13px;
+  color: #475569;
+  text-decoration: underline;
+}
+
+.drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.drawer-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.drawer-title span {
+  color: #2563eb;
+}
+
+.drawer-date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.drawer-date input {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+}
+
+.page-message {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.page-message.error {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.page-message button {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.cart-list {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cart-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background-color: #eff6ff;
+  color: #1e3a8a;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 4px 6px 4px 12px;
+  font-size: 12.5px;
+}
+
+.cart-chip button {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background-color: #bfdbfe;
+  color: #1e3a8a;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.drawer-footer {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.drawer-total {
+  color: #2563eb;
+  font-weight: 700;
+  font-size: 18px;
+}
+
+.btn-continue {
+  padding: 10px 24px;
+  border-radius: 8px;
+  border: none;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-continue:disabled {
+  background-color: #cbd5e1;
+  cursor: not-allowed;
+}

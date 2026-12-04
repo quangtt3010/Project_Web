@@ -1,7 +1,14 @@
-import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { getCourtById } from '../constants/courts';
+import { useCurrentUser } from '../hooks/useCurrentUser';
+import { ApiError } from '../services/api';
+import { createBooking } from '../services/bookingService';
+import { clearCart, removeSlot, selectCartItems } from '../store/bookingSlice';
 import { useAppDispatch, useAppSelector } from '../store/store';
-import { clearCart } from '../store/bookingSlice';
+import type { AddonLine, BookingRange, CreateBookingPayload, PaymentMethod } from '../types/booking';
+import { groupSlotsIntoRanges } from '../utils/booking';
+import { formatCurrency, formatVietnameseDate } from '../utils/format';
 import './CheckoutBookingPage.css';
 
 interface AddonItem {
@@ -16,107 +23,154 @@ const ADDON_ITEMS: AddonItem[] = [
   { id: 'trong_tai', name: 'Trọng tài', price: 150000 },
 ];
 
+const PHONE_REGEX = /^(0|\+84)\d{9,10}$/;
+const MAX_PLAYERS = 14;
+const DEPOSIT_RATE = 0.3;
+
+function describeFailure(range: BookingRange, error: unknown): string {
+  const label = `${range.courtName}, ${formatVietnameseDate(range.date)}, ${range.startTime} - ${range.endTime}`;
+  if (error instanceof ApiError && error.status === 409) {
+    return `${label}: khung giờ vừa có người đặt, vui lòng chọn lại.`;
+  }
+  const reason = error instanceof Error ? error.message : 'Lỗi không xác định.';
+  return `${label}: ${reason}`;
+}
+
 export default function CheckoutBookingPage() {
   const navigate = useNavigate();
-  const location = useLocation();
   const dispatch = useAppDispatch();
+  const user = useCurrentUser();
+  const cartItems = useAppSelector(selectCartItems);
 
-  const { selectedCourtId, selectedDate, cartSlots } = useAppSelector(
-    (state) => state.booking
-  );
+  const ranges = useMemo(() => groupSlotsIntoRanges(cartItems), [cartItems]);
 
-  const bookingInfo = location.state || {
-    courtId: selectedCourtId || 'san_bong_A',
-    courtName: 'Sân 5 người số 1',
-    sport: 'Bóng đá mini',
-    dateLabel: 'Thứ Sáu, 27/11/2026',
-    date: selectedDate || '2026-11-27',
-    startTime: cartSlots[0]?.startTime || '06:30',
-    endTime: cartSlots[cartSlots.length - 1]?.endTime || '07:30',
-    courtPrice:
-      cartSlots.reduce((sum, s) => sum + s.price, 0) || 250000,
-  };
-
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(user.name);
   const [phone, setPhone] = useState('');
   const [playerCount, setPlayerCount] = useState(10);
   const [note, setNote] = useState('');
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('at_court');
 
-  const [quantities, setQuantities] = useState<Record<string, number>>({
-    nuoc_suoi: 0,
-    ao_bib: 0,
-    trong_tai: 0,
-  });
-
-  const [paymentMethod, setPaymentMethod] = useState<'at_court' | 'deposit'>('at_court');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errors, setErrors] = useState<string[]>([]);
+  const [createdCount, setCreatedCount] = useState(0);
+  // Dụng cụ chỉ tính một lần cho cả đơn (gắn vào lượt đặt đầu tiên tạo thành công)
+  const [addonsApplied, setAddonsApplied] = useState(false);
 
-  const updateQuantity = (id: string, delta: number) => {
-    setQuantities((prev) => ({
-      ...prev,
-      [id]: Math.max(0, (prev[id] || 0) + delta),
-    }));
-  };
-
-  const addonsTotal = ADDON_ITEMS.reduce(
-    (sum, item) => sum + item.price * (quantities[item.id] || 0),
-    0
+  const addonLines: AddonLine[] = ADDON_ITEMS.filter((item) => (quantities[item.id] ?? 0) > 0).map(
+    (item) => ({ name: item.name, quantity: quantities[item.id] ?? 0, price: item.price })
   );
-  const grandTotal = bookingInfo.courtPrice + addonsTotal;
-  const depositAmount = Math.round(bookingInfo.courtPrice * 0.3);
+  const addonsTotal = addonLines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+  const addonsCharged = addonsApplied ? 0 : addonsTotal;
 
-  const handleConfirmOrder = async () => {
-    if (!fullName.trim() || !phone.trim()) {
-      setErrorMsg('Vui lòng nhập đầy đủ Họ và tên và Số điện thoại để sân xác nhận!');
+  const courtTotal = ranges.reduce((sum, range) => sum + range.price, 0);
+  const grandTotal = courtTotal + addonsCharged;
+  const depositAmount = Math.round(courtTotal * DEPOSIT_RATE);
+
+  function updateQuantity(id: string, delta: number) {
+    setQuantities((prev) => ({ ...prev, [id]: Math.max(0, (prev[id] ?? 0) + delta) }));
+  }
+
+  function validate(): string | null {
+    if (!fullName.trim()) return 'Vui lòng nhập họ và tên.';
+    if (!PHONE_REGEX.test(phone.trim())) {
+      return 'Số điện thoại không hợp lệ (ví dụ 0912345678).';
+    }
+    if (!Number.isInteger(playerCount) || playerCount < 1 || playerCount > MAX_PLAYERS) {
+      return `Số người chơi phải từ 1 đến ${MAX_PLAYERS}.`;
+    }
+    return null;
+  }
+
+  async function handleConfirm() {
+    const problem = validate();
+    if (problem) {
+      setErrors([problem]);
       return;
     }
 
-    setErrorMsg('');
+    setErrors([]);
     setSubmitting(true);
 
-    const payload = {
-      customerId: 'user_01',
-      customerName: fullName,
-      phone,
-      playerCount,
-      note,
-      courtId: bookingInfo.courtId,
-      date: bookingInfo.date,
-      startTime: bookingInfo.startTime,
-      endTime: bookingInfo.endTime,
-      addons: ADDON_ITEMS.filter((i) => quantities[i.id] > 0).map((i) => ({
-        name: i.name,
-        quantity: quantities[i.id],
-        price: i.price,
-      })),
-      paymentMethod,
-      totalPrice: grandTotal,
-    };
+    const failures: string[] = [];
+    let created = 0;
+    let addonsPending = !addonsApplied && addonLines.length > 0;
 
-    try {
-      const res = await fetch('http://localhost:5000/api/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
+    for (const range of ranges) {
+      const sendAddons = addonsPending;
+      const payload: CreateBookingPayload = {
+        customerId: user.id,
+        courtId: range.courtId,
+        date: range.date,
+        startTime: range.startTime,
+        endTime: range.endTime,
+        totalPrice: range.price + (sendAddons ? addonsTotal : 0),
+        customerName: fullName.trim(),
+        phone: phone.trim(),
+        playerCount,
+        note: note.trim() || undefined,
+        paymentMethod,
+        addons: sendAddons ? addonLines : undefined,
+      };
 
-      if (!res.ok) {
-        setErrorMsg(data.message || 'Không thể tạo đơn đặt sân!');
-        setSubmitting(false);
-        return;
+      try {
+        await createBooking(payload);
+        // Chỉ bỏ khỏi giỏ những lượt đã tạo thành công, lượt lỗi vẫn còn để chọn lại
+        range.keys.forEach((key) => dispatch(removeSlot(key)));
+        created += 1;
+        if (sendAddons) {
+          addonsPending = false;
+          setAddonsApplied(true);
+        }
+      } catch (error) {
+        failures.push(describeFailure(range, error));
       }
-
-      dispatch(clearCart());
-      alert('Đặt sân thành công!');
-      navigate('/history');
-    } catch {
-      setErrorMsg('Lỗi kết nối tới máy chủ Backend (cổng 5000)!');
-    } finally {
-      setSubmitting(false);
     }
-  };
+
+    setSubmitting(false);
+    setErrors(failures);
+    setCreatedCount((prev) => prev + created);
+  }
+
+  // Đã đặt xong toàn bộ
+  if (createdCount > 0 && ranges.length === 0) {
+    return (
+      <div className="checkout-wrapper">
+        <div className="checkout-state">
+          <h1 className="checkout-main-title">Đặt sân thành công</h1>
+          <p className="checkout-subtitle">
+            Đã tạo {createdCount} lượt đặt sân.{' '}
+            {paymentMethod === 'deposit'
+              ? 'Sân sẽ gọi cho bạn để hướng dẫn chuyển khoản cọc, lượt đặt đang ở trạng thái chờ xác nhận.'
+              : 'Bạn thanh toán tại sân khi đến chơi.'}
+          </p>
+          <div className="checkout-actions">
+            <button type="button" className="btn-submit-order" onClick={() => navigate('/history')}>
+              Xem lịch sử đặt sân
+            </button>
+            <button type="button" className="btn-back" onClick={() => navigate('/booking')}>
+              Đặt thêm
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Giỏ trống (ví dụ vừa tải lại trang)
+  if (ranges.length === 0) {
+    return (
+      <div className="checkout-wrapper">
+        <div className="checkout-state">
+          <h1 className="checkout-main-title">Chưa có khung giờ nào</h1>
+          <p className="checkout-subtitle">Bạn cần chọn sân và khung giờ trước khi thanh toán.</p>
+          <Link to="/booking" className="btn-submit-order checkout-link-btn">
+            Chọn sân
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="checkout-wrapper">
@@ -127,25 +181,21 @@ export default function CheckoutBookingPage() {
             Sân dùng thông tin này để xác nhận với bạn và chuẩn bị đồ thuê.
           </p>
 
-          {errorMsg && (
-            <div
-              style={{
-                padding: '10px 14px',
-                borderRadius: 8,
-                backgroundColor: '#fee2e2',
-                color: '#991b1b',
-                fontSize: 13.5,
-                marginBottom: 16,
-              }}
-            >
-              {errorMsg}
+          {errors.length > 0 && (
+            <div className="checkout-message error" role="alert">
+              {errors.map((message) => (
+                <div key={message}>{message}</div>
+              ))}
             </div>
           )}
 
           <div className="form-row-2">
             <div>
-              <label className="checkout-label">Họ và tên</label>
+              <label className="checkout-label" htmlFor="fullName">
+                Họ và tên
+              </label>
               <input
+                id="fullName"
                 type="text"
                 className="checkout-input"
                 value={fullName}
@@ -154,10 +204,14 @@ export default function CheckoutBookingPage() {
             </div>
 
             <div>
-              <label className="checkout-label">Số điện thoại</label>
+              <label className="checkout-label" htmlFor="phone">
+                Số điện thoại
+              </label>
               <input
+                id="phone"
                 type="tel"
                 className="checkout-input"
+                placeholder="0912345678"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
               />
@@ -165,13 +219,14 @@ export default function CheckoutBookingPage() {
           </div>
 
           <div className="checkout-field">
-            <label className="checkout-label">
-              Số người chơi <span>(tối đa 14)</span>
+            <label className="checkout-label" htmlFor="playerCount">
+              Số người chơi <span>(tối đa {MAX_PLAYERS})</span>
             </label>
             <input
+              id="playerCount"
               type="number"
               min={1}
-              max={14}
+              max={MAX_PLAYERS}
               className="checkout-input checkout-input-half"
               value={playerCount}
               onChange={(e) => setPlayerCount(Number(e.target.value))}
@@ -179,11 +234,13 @@ export default function CheckoutBookingPage() {
           </div>
 
           <div className="checkout-field">
-            <label className="checkout-label">
+            <label className="checkout-label" htmlFor="note">
               Ghi chú cho sân <span>(không bắt buộc)</span>
             </label>
             <textarea
+              id="note"
               className="checkout-textarea"
+              maxLength={500}
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -192,21 +249,20 @@ export default function CheckoutBookingPage() {
           <h2 className="checkout-section-title">THUÊ DỤNG CỤ VÀ ĐỒ UỐNG</h2>
           <div className="addon-list">
             {ADDON_ITEMS.map((item) => {
-              const qty = quantities[item.id] || 0;
+              const qty = quantities[item.id] ?? 0;
               return (
                 <div key={item.id} className="addon-row">
                   <div>
                     <div className="addon-name">{item.name}</div>
-                    <div className="addon-price">
-                      {item.price.toLocaleString('vi-VN')} đ
-                    </div>
+                    <div className="addon-price">{formatCurrency(item.price)}</div>
                   </div>
 
                   <div className="stepper-group">
                     <button
                       type="button"
                       className="stepper-btn"
-                      disabled={qty === 0}
+                      aria-label={`Giảm ${item.name}`}
+                      disabled={qty === 0 || addonsApplied}
                       onClick={() => updateQuantity(item.id, -1)}
                     >
                       −
@@ -215,6 +271,8 @@ export default function CheckoutBookingPage() {
                     <button
                       type="button"
                       className="stepper-btn"
+                      aria-label={`Tăng ${item.name}`}
+                      disabled={addonsApplied}
                       onClick={() => updateQuantity(item.id, 1)}
                     >
                       +
@@ -227,10 +285,7 @@ export default function CheckoutBookingPage() {
 
           <h2 className="checkout-section-title">HÌNH THỨC THANH TOÁN</h2>
           <div className="payment-grid">
-            <label
-              className={`payment-card ${paymentMethod === 'at_court' ? 'active' : ''}`}
-              onClick={() => setPaymentMethod('at_court')}
-            >
+            <label className={`payment-card ${paymentMethod === 'at_court' ? 'active' : ''}`}>
               <input
                 type="radio"
                 name="paymentMethod"
@@ -240,16 +295,11 @@ export default function CheckoutBookingPage() {
               />
               <div>
                 <div className="payment-title">Thanh toán tại sân</div>
-                <div className="payment-desc">
-                  Trả tiền mặt hoặc chuyển khoản khi đến chơi.
-                </div>
+                <div className="payment-desc">Trả tiền mặt hoặc chuyển khoản khi đến chơi.</div>
               </div>
             </label>
 
-            <label
-              className={`payment-card ${paymentMethod === 'deposit' ? 'active' : ''}`}
-              onClick={() => setPaymentMethod('deposit')}
-            >
+            <label className={`payment-card ${paymentMethod === 'deposit' ? 'active' : ''}`}>
               <input
                 type="radio"
                 name="paymentMethod"
@@ -260,57 +310,71 @@ export default function CheckoutBookingPage() {
               <div>
                 <div className="payment-title">Chuyển khoản cọc</div>
                 <div className="payment-desc">
-                  Cọc 30% tiền sân để giữ chỗ; sân gửi thông tin tài khoản qua điện thoại.
+                  Cọc 30% tiền sân để giữ chỗ; sân gọi điện hướng dẫn chuyển khoản. Lượt đặt ở
+                  trạng thái chờ xác nhận.
                 </div>
               </div>
             </label>
           </div>
 
           <div className="checkout-actions">
-            <button
-              type="button"
-              className="btn-back"
-              onClick={() => navigate(-1)}
-            >
+            <button type="button" className="btn-back" onClick={() => navigate('/booking')}>
               Quay lại
             </button>
             <button
               type="button"
               className="btn-submit-order"
               disabled={submitting}
-              onClick={handleConfirmOrder}
+              onClick={() => void handleConfirm()}
             >
               {submitting ? 'Đang xử lý...' : 'Xác nhận đơn đặt sân'}
             </button>
           </div>
         </div>
 
-        <div className="summary-card">
+        <aside className="summary-card" aria-label="Tóm tắt lượt đặt">
           <h2 className="summary-title">LƯỢT ĐẶT CỦA BẠN</h2>
-          <span className="sport-pill">{bookingInfo.sport}</span>
 
-          <div className="summary-info-line">{bookingInfo.courtName}</div>
-          <div className="summary-info-line">{bookingInfo.dateLabel}</div>
-          <div className="summary-info-line">
-            {bookingInfo.startTime} - {bookingInfo.endTime}
-          </div>
+          {ranges.map((range) => {
+            const court = getCourtById(range.courtId);
+            return (
+              <div key={range.keys.join(',')} className="summary-group">
+                {court && <span className="sport-pill">{court.sport}</span>}
+                <div className="summary-info-line">{range.courtName}</div>
+                <div className="summary-info-line">{formatVietnameseDate(range.date)}</div>
+                <div className="summary-info-line">
+                  {range.startTime} - {range.endTime}
+                </div>
+                <div className="summary-row">
+                  <span>Tiền sân</span>
+                  <span className="summary-row-value">{formatCurrency(range.price)}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-remove-group"
+                  onClick={() => range.keys.forEach((key) => dispatch(removeSlot(key)))}
+                >
+                  Bỏ lượt này
+                </button>
+              </div>
+            );
+          })}
 
-          <hr className="summary-divider" />
+          {ranges.length > 1 && (
+            <p className="summary-note">
+              Các khung giờ không liền nhau sẽ được tạo thành {ranges.length} lượt đặt riêng.
+            </p>
+          )}
 
-          <div className="summary-row">
-            <span>Tiền sân</span>
-            <span className="summary-row-value">
-              {bookingInfo.courtPrice.toLocaleString('vi-VN')} đ
-            </span>
-          </div>
+          {addonLines.length > 0 && <hr className="summary-divider" />}
 
-          {ADDON_ITEMS.filter((i) => quantities[i.id] > 0).map((item) => (
-            <div key={item.id} className="summary-row">
+          {addonLines.map((line) => (
+            <div key={line.name} className="summary-row">
               <span>
-                {item.name} × {quantities[item.id]}
+                {line.name} × {line.quantity}
               </span>
               <span className="summary-row-value">
-                {(item.price * quantities[item.id]).toLocaleString('vi-VN')} đ
+                {addonsApplied ? 'Đã tính' : formatCurrency(line.price * line.quantity)}
               </span>
             </div>
           ))}
@@ -319,18 +383,20 @@ export default function CheckoutBookingPage() {
 
           <div className="summary-total-row">
             <span className="summary-total-label">Tổng cộng</span>
-            <span className="summary-total-price">
-              {grandTotal.toLocaleString('vi-VN')} đ
-            </span>
+            <span className="summary-total-price">{formatCurrency(grandTotal)}</span>
           </div>
 
           {paymentMethod === 'deposit' && (
             <div className="deposit-note">
-              <span>Cần chuyển cọc trước (30%):</span>
-              <strong>{depositAmount.toLocaleString('vi-VN')} đ</strong>
+              <span>Cần chuyển cọc trước (30% tiền sân):</span>
+              <strong>{formatCurrency(depositAmount)}</strong>
             </div>
           )}
-        </div>
+
+          <button type="button" className="btn-clear-cart" onClick={() => dispatch(clearCart())}>
+            Xóa toàn bộ giỏ
+          </button>
+        </aside>
       </div>
     </div>
   );

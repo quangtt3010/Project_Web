@@ -1,10 +1,11 @@
 import mongoose from 'mongoose';
-import Booking from '../models/booking.js';
+import Booking from '../models/Booking.js';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 const PHONE_REGEX = /^(0|\+84)\d{9,10}$/;
 const PAYMENT_METHODS = ['at_court', 'deposit'];
+const CANCEL_LIMIT_MS = 2 * 60 * 60 * 1000;
 
 const todayString = () => new Date().toLocaleDateString('en-CA'); 
 
@@ -168,6 +169,13 @@ export const cancelBooking = async (req, res, next) => {
 
     if (found.status === 'Cancelled') {
       return res.status(400).json({ message: 'Đơn này đã được hủy trước đó.' });
+    }
+
+    const startAt = new Date(`${found.date}T${found.startTime}:00`);
+    if (startAt.getTime() - Date.now() < CANCEL_LIMIT_MS) {
+      return res.status(400).json({
+        message: 'Chỉ được hủy trước giờ chơi ít nhất 2 giờ. Vui lòng liên hệ sân.',
+      });
     }
 
     found.status = 'Cancelled';

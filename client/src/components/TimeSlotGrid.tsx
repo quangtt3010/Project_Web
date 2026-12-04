@@ -1,5 +1,6 @@
 import type { Slot } from '../types/booking';
 import { formatCurrency, todayString } from '../utils/format';
+import './TimeSlotGrid.css';
 
 interface TimeSlotGridProps {
   slots: Slot[];
