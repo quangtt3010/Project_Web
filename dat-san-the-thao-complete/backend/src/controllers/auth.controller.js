@@ -1,10 +1,10 @@
-const bcrypt = require('bcryptjs');
-const User = require('../models/User');
+const bcrypt = require("bcryptjs");
+const User = require("../models/User");
 const {
   signAccessToken,
   signRefreshToken,
   verifyRefreshToken,
-} = require('../utils/jwt');
+} = require("../utils/jwt");
 
 function buildAuthPayload(user) {
   return {
@@ -21,14 +21,14 @@ async function register(req, res) {
     if (!full_name || !email || !password) {
       return res.status(400).json({
         success: false,
-        message: 'Vui lòng nhập đầy đủ họ tên, email và mật khẩu',
+        message: "Vui lòng nhập đầy đủ họ tên, email và mật khẩu",
       });
     }
 
     if (String(password).length < 6) {
       return res.status(400).json({
         success: false,
-        message: 'Mật khẩu phải có ít nhất 6 ký tự',
+        message: "Mật khẩu phải có ít nhất 6 ký tự",
       });
     }
 
@@ -37,11 +37,12 @@ async function register(req, res) {
     if (existing) {
       return res.status(409).json({
         success: false,
-        message: 'Email này đã được sử dụng',
+        message: "Email này đã được sử dụng",
       });
     }
 
-    const safeRole = role === 'owner' ? 'owner' : 'customer';
+    const safeRole = role === "owner" ? "owner" : "customer";
+    //bawmmm
     const password_hash = await bcrypt.hash(String(password), 10);
 
     const user = await User.create({
@@ -51,7 +52,7 @@ async function register(req, res) {
       phone: phone ? String(phone).trim() : null,
       address: address ? String(address).trim() : null,
       role: safeRole,
-      status: 'active',
+      status: "active",
     });
 
     const accessToken = signAccessToken(buildAuthPayload(user));
@@ -62,7 +63,7 @@ async function register(req, res) {
 
     return res.status(201).json({
       success: true,
-      message: 'Đăng ký tài khoản thành công',
+      message: "Đăng ký tài khoản thành công",
       data: {
         user: user.toSafeJSON(),
         accessToken,
@@ -72,7 +73,7 @@ async function register(req, res) {
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: 'Lỗi hệ thống khi đăng ký',
+      message: "Lỗi hệ thống khi đăng ký",
       error: error.message,
     });
   }
@@ -84,7 +85,7 @@ async function login(req, res) {
     if (!email || !password) {
       return res.status(400).json({
         success: false,
-        message: 'Vui lòng nhập email và mật khẩu',
+        message: "Vui lòng nhập email và mật khẩu",
       });
     }
 
@@ -93,22 +94,22 @@ async function login(req, res) {
     if (!user) {
       return res.status(401).json({
         success: false,
-        message: 'Email hoặc mật khẩu không chính xác',
+        message: "Email hoặc mật khẩu không chính xác",
       });
     }
-
+    //bawmmm
     const isMatch = await bcrypt.compare(String(password), user.password_hash);
     if (!isMatch) {
       return res.status(401).json({
         success: false,
-        message: 'Email hoặc mật khẩu không chính xác',
+        message: "Email hoặc mật khẩu không chính xác",
       });
     }
 
-    if (user.status === 'locked') {
+    if (user.status === "locked") {
       return res.status(403).json({
         success: false,
-        message: 'Tài khoản của bạn đã bị khóa',
+        message: "Tài khoản của bạn đã bị khóa",
       });
     }
 
@@ -120,7 +121,7 @@ async function login(req, res) {
 
     return res.json({
       success: true,
-      message: 'Đăng nhập thành công',
+      message: "Đăng nhập thành công",
       data: {
         user: user.toSafeJSON(),
         accessToken,
@@ -130,7 +131,7 @@ async function login(req, res) {
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: 'Lỗi hệ thống khi đăng nhập',
+      message: "Lỗi hệ thống khi đăng nhập",
       error: error.message,
     });
   }
@@ -142,7 +143,7 @@ async function refresh(req, res) {
     if (!refreshToken) {
       return res.status(400).json({
         success: false,
-        message: 'Thiếu Refresh Token',
+        message: "Thiếu Refresh Token",
       });
     }
 
@@ -151,14 +152,14 @@ async function refresh(req, res) {
     if (!user || user.refresh_token !== refreshToken) {
       return res.status(401).json({
         success: false,
-        message: 'Refresh Token không hợp lệ hoặc đã bị thu hồi',
+        message: "Refresh Token không hợp lệ hoặc đã bị thu hồi",
       });
     }
 
-    if (user.status === 'locked') {
+    if (user.status === "locked") {
       return res.status(403).json({
         success: false,
-        message: 'Tài khoản đã bị khóa',
+        message: "Tài khoản đã bị khóa",
       });
     }
 
@@ -169,7 +170,7 @@ async function refresh(req, res) {
 
     return res.json({
       success: true,
-      message: 'Làm mới token thành công',
+      message: "Làm mới token thành công",
       data: {
         accessToken: nextAccessToken,
         refreshToken: nextRefreshToken,
@@ -178,7 +179,7 @@ async function refresh(req, res) {
   } catch {
     return res.status(401).json({
       success: false,
-      message: 'Refresh Token không hợp lệ hoặc đã hết hạn',
+      message: "Refresh Token không hợp lệ hoặc đã hết hạn",
     });
   }
 }
@@ -187,7 +188,9 @@ async function logout(req, res) {
   try {
     const { refreshToken } = req.body || {};
     if (refreshToken) {
-      const user = await User.findOne({ where: { refresh_token: refreshToken } });
+      const user = await User.findOne({
+        where: { refresh_token: refreshToken },
+      });
       if (user) {
         user.refresh_token = null;
         await user.save();
@@ -199,12 +202,12 @@ async function logout(req, res) {
 
     return res.json({
       success: true,
-      message: 'Đăng xuất thành công',
+      message: "Đăng xuất thành công",
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: 'Lỗi khi đăng xuất',
+      message: "Lỗi khi đăng xuất",
       error: error.message,
     });
   }
@@ -224,22 +227,33 @@ async function updateMe(req, res) {
     const { full_name, phone, address, avatar_url } = req.body;
     if (full_name !== undefined) {
       if (!String(full_name).trim()) {
-        return res.status(400).json({ success: false, message: 'Họ tên không được để trống' });
+        return res
+          .status(400)
+          .json({ success: false, message: "Họ tên không được để trống" });
       }
       req.user.full_name = String(full_name).trim();
     }
-    if (phone !== undefined) req.user.phone = phone ? String(phone).trim() : null;
-    if (address !== undefined) req.user.address = address ? String(address).trim() : null;
-    if (avatar_url !== undefined) req.user.avatar_url = avatar_url ? String(avatar_url).trim() : null;
+    if (phone !== undefined)
+      req.user.phone = phone ? String(phone).trim() : null;
+    if (address !== undefined)
+      req.user.address = address ? String(address).trim() : null;
+    if (avatar_url !== undefined)
+      req.user.avatar_url = avatar_url ? String(avatar_url).trim() : null;
 
     await req.user.save();
     return res.json({
       success: true,
-      message: 'Cập nhật hồ sơ thành công',
+      message: "Cập nhật hồ sơ thành công",
       data: { user: req.user.toSafeJSON() },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Lỗi cập nhật hồ sơ', error: error.message });
+    return res
+      .status(500)
+      .json({
+        success: false,
+        message: "Lỗi cập nhật hồ sơ",
+        error: error.message,
+      });
   }
 }
 
@@ -247,41 +261,68 @@ async function changePassword(req, res) {
   try {
     const { currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword) {
-      return res.status(400).json({ success: false, message: 'Vui lòng nhập mật khẩu hiện tại và mật khẩu mới' });
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "Vui lòng nhập mật khẩu hiện tại và mật khẩu mới",
+        });
     }
     if (String(newPassword).length < 6) {
-      return res.status(400).json({ success: false, message: 'Mật khẩu mới phải có ít nhất 6 ký tự' });
+      return res
+        .status(400)
+        .json({
+          success: false,
+          message: "Mật khẩu mới phải có ít nhất 6 ký tự",
+        });
     }
-    const isMatch = await bcrypt.compare(String(currentPassword), req.user.password_hash);
+    const isMatch = await bcrypt.compare(
+      String(currentPassword),
+      req.user.password_hash,
+    );
     if (!isMatch) {
-      return res.status(400).json({ success: false, message: 'Mật khẩu hiện tại không chính xác' });
+      return res
+        .status(400)
+        .json({ success: false, message: "Mật khẩu hiện tại không chính xác" });
     }
     req.user.password_hash = await bcrypt.hash(String(newPassword), 10);
     await req.user.save();
-    return res.json({ success: true, message: 'Đổi mật khẩu thành công' });
+    return res.json({ success: true, message: "Đổi mật khẩu thành công" });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Lỗi đổi mật khẩu', error: error.message });
+    return res
+      .status(500)
+      .json({
+        success: false,
+        message: "Lỗi đổi mật khẩu",
+        error: error.message,
+      });
   }
 }
 
 async function becomeOwner(req, res) {
   try {
-    if (req.user.role === 'admin') {
+    if (req.user.role === "admin") {
       return res.json({
         success: true,
-        message: 'Tài khoản Admin đã có toàn quyền quản lý',
+        message: "Tài khoản Admin đã có toàn quyền quản lý",
         data: { user: req.user.toSafeJSON() },
       });
     }
-    req.user.role = 'owner';
+    req.user.role = "owner";
     await req.user.save();
     return res.json({
       success: true,
-      message: 'Nâng cấp tài khoản Chủ sân thành công',
+      message: "Nâng cấp tài khoản Chủ sân thành công",
       data: { user: req.user.toSafeJSON() },
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Lỗi nâng cấp tài khoản', error: error.message });
+    return res
+      .status(500)
+      .json({
+        success: false,
+        message: "Lỗi nâng cấp tài khoản",
+        error: error.message,
+      });
   }
 }
 
